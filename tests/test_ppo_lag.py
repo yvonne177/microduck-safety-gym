@@ -1,0 +1,196 @@
+"""Tests for the project PPO-Lagrangian integration."""
+
+from __future__ import annotations
+
+import importlib
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import torch
+
+from microduck_safety_gym.omnisafe_ppo_lag import MetricsAdapter, ProjectPPOLag
+from omnisafe.adapter import OnPolicyAdapter
+from omnisafe.algorithms.on_policy.base.ppo import PPO
+from omnisafe.common.lagrange import Lagrange
+
+
+@pytest.mark.parametrize(
+    ('initial', 'cost', 'expected'),
+    [(1.0, 30.0, 1.5), (1.0, 20.0, 0.5), (0.1, 20.0, 0.0)],
+)
+def test_projected_sgd_multiplier(initial, cost, expected):
+    lagrange = Lagrange(
+        cost_limit=25.0, lagrangian_multiplier_init=initial,
+        lambda_lr=0.1, lambda_optimizer='SGD',
+    )
+    lagrange.update_lagrange_multiplier(cost)
+    assert lagrange.lagrangian_multiplier.item() == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ('initial', 'cost', 'lr', 'expected'),
+    [
+        (0.71925, 50.05, 0.035, max(0.0, 0.71925 + 0.035 * (50.05 - 25.0))),
+        (1.58725, 56.65, 0.035, max(0.0, 1.58725 + 0.035 * (56.65 - 25.0))),
+        (1.41225, 0.0, 0.035, max(0.0, 1.41225 + 0.035 * (0.0 - 25.0))),
+        (0.4, 25.0, 0.035, 0.4),
+    ],
+)
+def test_projected_sgd_equation(initial, cost, lr, expected):
+    lagrange = Lagrange(
+        cost_limit=25.0,
+        lagrangian_multiplier_init=initial,
+        lambda_lr=lr,
+        lambda_optimizer='SGD',
+    )
+    lagrange.update_lagrange_multiplier(cost)
+    assert lagrange.lagrangian_multiplier.item() == pytest.approx(expected)
+    assert lagrange.lagrangian_multiplier.item() >= 0.0
+
+
+def test_combined_advantage():
+    algo = ProjectPPOLag.__new__(ProjectPPOLag)
+    algo._lagrange = SimpleNamespace(lagrangian_multiplier=torch.tensor(2.0))
+    result = algo._compute_adv_surrogate(torch.tensor([6.0]), torch.tensor([1.5]))
+    assert result.item() == pytest.approx(1.0)
+
+
+def test_update_uses_current_epoch_cost(monkeypatch):
+    algo = ProjectPPOLag.__new__(ProjectPPOLag)
+    lagrange = Lagrange(cost_limit=25.0, lagrangian_multiplier_init=1.0, lambda_lr=0.1, lambda_optimizer='SGD')
+    algo._lagrange = lagrange
+    stored = []
+    algo._logger = SimpleNamespace(
+        get_stats=lambda key: (30.0,) if key == 'Metrics/EpochEpCost' else pytest.fail(key),
+        store=stored.append,
+    )
+    updates = []
+    monkeypatch.setattr(PPO, '_update', lambda self: updates.append(self))
+    algo._update()
+    assert updates == [algo]
+    assert lagrange.lagrangian_multiplier.item() == pytest.approx(1.5)
+    assert stored[0]['Metrics/LagrangeMultiplier'] == pytest.approx(1.5)
+    assert stored[0]['Metrics/PreviousLambda'] == pytest.approx(1.0)
+    assert stored[0]['Metrics/ConstraintViolation'] == pytest.approx(5.0)
+    assert stored[0]['Metrics/UpdatedLambda'] == pytest.approx(1.5)
+
+
+def test_no_completed_episode_fails_before_update(monkeypatch):
+    algo = ProjectPPOLag.__new__(ProjectPPOLag)
+    algo._logger = SimpleNamespace(get_stats=lambda key: (float('nan'),))
+    monkeypatch.setattr(PPO, '_update', lambda self: pytest.fail('must not update'))
+    with pytest.raises(RuntimeError, match='No completed episodes'):
+        algo._update()
+
+
+def _initialized_adapter():
+    adapter = MetricsAdapter.__new__(MetricsAdapter)
+    adapter.cumulative_cost = 0.0
+    adapter._epoch_hazard_cost = 0.0
+    adapter._epoch_env_steps = 0
+    adapter._episode_cost = 0.0
+    adapter._episode_return = 0.0
+    adapter._episode_length = 0
+    adapter._episode_goals = 0
+    adapter._episode_returns = []
+    adapter._episode_costs = []
+    adapter._episode_lengths = []
+    adapter._episode_goals_list = []
+    adapter._episode_falls = []
+    return adapter
+
+
+def test_training_cost_goals_falls_and_timeout(monkeypatch):
+    adapter = _initialized_adapter()
+    sequence = iter([
+        (torch.tensor([1.0]), torch.tensor([1.0]), torch.tensor([False]), torch.tensor([False]), {'goal_met': True}),
+        (torch.tensor([2.0]), torch.tensor([2.0]), torch.tensor([True]), torch.tensor([False]), {'final_info': {'goal_met': False}}),
+        (torch.tensor([3.0]), torch.tensor([1.0]), torch.tensor([False]), torch.tensor([True]), {'final_info': {'goal_met': False}}),
+    ])
+    def fake_step(self, action):
+        reward, cost, terminated, truncated, info = next(sequence)
+        return (
+            torch.zeros(1),
+            reward,
+            cost,
+            terminated,
+            truncated,
+            {'original_reward': reward, 'original_cost': cost, **info},
+        )
+    monkeypatch.setattr(OnPolicyAdapter, 'step', fake_step)
+    adapter.step(torch.zeros(1))
+    adapter.step(torch.zeros(1))
+    adapter.step(torch.zeros(1))
+    assert adapter.cumulative_cost == 4.0
+    assert adapter._epoch_hazard_cost == 4.0
+    assert adapter._epoch_env_steps == 3
+    assert adapter._episode_costs == [3.0, 1.0]
+    assert adapter._episode_returns == [3.0, 3.0]
+    assert adapter._episode_lengths == [2, 1]
+    assert adapter._episode_goals_list == [1, 0]
+    assert adapter._episode_falls == [True, False]
+
+
+def test_episode_metrics_and_final_info(monkeypatch):
+    adapter = _initialized_adapter()
+    adapter._episode_cost = 27.0
+    adapter._episode_return = 3.0
+    adapter._episode_length = 1
+    adapter._episode_goals = 1
+    monkeypatch.setattr(
+        OnPolicyAdapter, 'step',
+        lambda self, action: (
+            torch.zeros(1), torch.zeros(1), torch.tensor([1.0]),
+            torch.tensor([True]), torch.tensor([False]),
+            {'original_reward': torch.tensor([3.0]), 'original_cost': torch.tensor([1.0]),
+             'final_info': {'goal_met': True}},
+        ),
+    )
+    records = []
+    logger = SimpleNamespace(store=records.append)
+    adapter.step(torch.zeros(1))
+    def fake_rollout(self, *args):
+        self._epoch_hazard_cost = 28.0
+        self._epoch_env_steps = 2
+        self._episode_returns = [4.0]
+        self._episode_costs = [28.0]
+        self._episode_lengths = [2]
+        self._episode_goals_list = [2]
+        self._episode_falls = [True]
+    monkeypatch.setattr(OnPolicyAdapter, 'rollout', fake_rollout)
+    adapter.rollout(20000, None, None, logger)
+    record = records[0]
+    assert record['Metrics/EpochEpCost'] == 28.0
+    assert record['Metrics/EpochGoals'] == 2.0
+    assert record['Metrics/EpochFalls'] == 1.0
+    assert record['Metrics/CompletedEpisodes'] == 1.0
+    assert record['Metrics/MeanEpisodeLength'] == 2.0
+
+
+def test_evaluation_uses_frozen_statistics_and_records_goals(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'scripts'))
+    evaluate = importlib.import_module('evaluate_ppo_lag')
+    normalizer = {
+        '_count': torch.tensor(10),
+        '_mean': torch.tensor([2.0]),
+        '_std': torch.tensor([2.0]),
+        '_clip': torch.tensor([5.0]),
+    }
+
+    class Env:
+        def reset(self, seed):
+            assert seed == 100
+            return torch.tensor([99.0]), {'original_obs': torch.tensor([6.0])}
+
+        def step(self, action):
+            assert action.item() == pytest.approx(2.0)
+            return (
+                torch.tensor([99.0]), torch.tensor(3.0), torch.tensor(1.0),
+                torch.tensor(True), torch.tensor(False), {'final_info': {'goal_met': True}},
+            )
+
+    actor = SimpleNamespace(predict=lambda obs, deterministic: obs)
+    result = evaluate.evaluate_episode(Env(), actor, 100, normalizer)
+    assert result == {'seed': 100, 'return': 3.0, 'cost': 1.0, 'goals': 1, 'fell': True, 'length': 1}
+    assert normalizer['_mean'].item() == 2.0

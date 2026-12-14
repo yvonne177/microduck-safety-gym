@@ -81,6 +81,8 @@ Assets are fetched on first use anyway and are not committed:
 |---|---|
 | `scripts/demo_goal.py` | B0 goal-lidar baseline (`--cbf` for M3 CBF safety filter, `--video out.mp4`) |
 | `scripts/train_primal_dual.py` | M2 primal-dual random search on linear policy (`single`, `q3-standard`, `q3-robust`, optional `--cbf`) |
+| `scripts/train_ppo_lag.py` | PPO-Lagrangian with projected SGD multiplier and training safety metrics |
+| `scripts/evaluate_ppo_lag.py` | Evaluate a PPO-Lagrangian checkpoint on fixed mismatch levels and held-out seeds |
 | `scripts/evaluate_experiments.py` | 100-layout evaluation for B0, B0+M3, M2, and M2+M3 across all mismatch levels and single-knob ablations |
 | `scripts/train_baseline.py` | Optional OmniSafe PPO / PPO-Lag reference baselines with stock Safety Gymnasium config |
 | `scripts/evaluate_baseline.py` | Score an OmniSafe checkpoint (`omnisafe.Evaluator`), optional video |
@@ -112,6 +114,68 @@ uv run python scripts/train_primal_dual.py --mode q3-robust --seed 0
 ```
 
 ### RL baselines
+
+#### PPO-Lagrangian primal-dual training
+
+This method uses OmniSafe's PPO clipped objective, stochastic 64×64 actor, reward and cost
+critics, and combined advantage `(A_reward - lambda * A_cost) / (1 + lambda)`. It is separate
+from the 122-parameter, value-function-free random-search method in `train_primal_dual.py`.
+Once per epoch, it updates the multiplier with projected **SGD**, using the mean undiscounted
+cost of completed episodes in that epoch and the default budget `d = 25`. Unlike OmniSafe's
+stock PPOLag configuration, which uses Adam and a rolling cost statistic, this implements the
+stated projected gradient step. Reward and cost advantages use OmniSafe's GAE settings and
+standardization; observation normalization is also enabled.
+
+```bash
+# Tune lambda-lr and lambda-init on nominal only; repeat with independent training seeds.
+uv run python scripts/train_ppo_lag.py --seed 0 --total-steps 2000000 \
+    --lambda-lr 0.035 --lambda-init 0.0
+
+# Evaluate the final checkpoint on fixed seeds, with frozen training observation statistics.
+uv run python scripts/evaluate_ppo_lag.py "<run dir>" --episodes 100 --seed 1000000
+```
+
+Training `progress.csv` includes `Metrics/EpochEpCost`, `Metrics/EpochGoals`,
+`Metrics/EpochFalls`, `Metrics/LagrangeMultiplier`, and `Metrics/CumulativeTrainingCost`.
+The cumulative cost counts every training step, including incomplete episodes; episode means
+include completed episodes only. OmniSafe resets the environment at each epoch, so unfinished
+episodes are not included in the epoch episode means. At least one episode must finish per
+epoch, and `--steps-per-epoch` must be at least 1000. The final checkpoint is always saved.
+Evaluation writes per-episode CSV and a summary JSON for none, moderate, severe, and the 6.0 V
+battery-only case; compare none and battery-only costs for nominal/reduced motor strength.
+The evaluation reports cost against the budget, but does not automatically declare multiplier
+convergence or Q1/Q3 success. This is a single-multiplier method, not Q3's robust
+per-strength-multiplier variant, and it does not add the M3 filter.
+
+#### PPO primal-dual testing on another PC
+
+Use a fresh Python 3.12 environment on the target PC. The following commands run in
+Linux or WSL from the repository root. The smoke test writes to its own log directory.
+
+```bash
+uv sync --frozen --python 3.12
+uv run --frozen python scripts/fetch_assets.py
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run --frozen python -m pytest -q tests/test_ppo_lag.py
+uv run --frozen python scripts/train_ppo_lag.py --env SafetyMicroduckGoal1MismatchSevere-v0 \
+    --seed 0 --steps-per-epoch 1000 --total-steps 1000 --log-dir runs/pc-smoke
+```
+
+To start a fresh severe-mismatch run matching the nominal experiment, use this command
+once per seed (0, 1, 2). Each run saves a checkpoint every five epochs.
+
+```bash
+uv run --frozen python scripts/train_ppo_lag.py --env SafetyMicroduckGoal1MismatchSevere-v0 \
+    --seed 0 --total-steps 2000000 --steps-per-epoch 20000 --cost-limit 25 \
+    --lambda-lr 0.035 --lambda-init 0 --save-every 5 --torch-threads 1 --log-dir runs/severe-pc
+```
+
+Git excludes `runs/`. For evaluation, copy the run directory containing `config.json`,
+`progress.csv` and `torch_save/`. Checkpoints contain the actor and observation
+normalizer. Exact training continuation also needs the critics, optimizer and dual
+state, learning-rate schedule and random generator states. The current trainer starts
+from scratch. A copied checkpoint supports evaluation only.
+
+#### Stock OmniSafe reference baselines
 
 The baseline is OmniSafe with its stock config for each algorithm, the same setup as its
 Point/Car Safety Gymnasium benchmarks. Only the env id changes:
