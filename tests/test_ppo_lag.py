@@ -3,16 +3,79 @@
 from __future__ import annotations
 
 import importlib
+import importlib.util
+import csv
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import torch
 
-from microduck_safety_gym.omnisafe_ppo_lag import MetricsAdapter, ProjectPPOLag
+from microduck_safety_gym.omnisafe_ppo_lag import (
+    MetricsAdapter,
+    ProjectPPOLag,
+    projected_multiplier,
+)
 from omnisafe.adapter import OnPolicyAdapter
 from omnisafe.algorithms.on_policy.base.ppo import PPO
 from omnisafe.common.lagrange import Lagrange
+
+
+def test_short_run_can_match_full_run_actor_learning_rate_schedule():
+    spec = importlib.util.spec_from_file_location('train_ppo_lag', Path(__file__).parents[1] / 'scripts/train_ppo_lag.py')
+    trainer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(trainer)
+    optimizers = [torch.optim.SGD([torch.nn.Parameter(torch.zeros(1))], lr=0.003) for _ in range(2)]
+    full = torch.optim.lr_scheduler.LinearLR(optimizers[0], start_factor=1.0, end_factor=0.0, total_iters=100)
+    short = torch.optim.lr_scheduler.LinearLR(optimizers[1], start_factor=1.0, end_factor=0.0, total_iters=40)
+    agent = SimpleNamespace(agent=SimpleNamespace(_actor_critic=SimpleNamespace(actor_scheduler=short)))
+    trainer.set_lr_decay_horizon(agent, 100)
+    for _ in range(40):
+        assert short.get_last_lr() == pytest.approx(full.get_last_lr())
+        for optimizer, scheduler in zip(optimizers, (full, short)):
+            optimizer.step()
+            scheduler.step()
+    assert short.get_last_lr() == pytest.approx(full.get_last_lr())
+    with pytest.raises(ValueError, match='before training'):
+        trainer.set_lr_decay_horizon(agent, 100)
+
+
+def test_comparison_evaluation_rejects_unpaired_ids_and_wrong_summaries(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location(
+        'ppo_comparison', Path(__file__).parents[1] / 'scripts/run_ppo_m2_comparison.py',
+    )
+    comparison = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(comparison)
+    monkeypatch.setattr(comparison, 'EPISODES', 2)
+    rows = [
+        {'level': 'none', 'seed': 8000000, 'return': 2, 'cost': 30, 'goals': 1, 'fell': 'False'},
+        {'level': 'none', 'seed': 8000001, 'return': 0, 'cost': 0, 'goals': 0, 'fell': 'False'},
+    ]
+    summary = {
+        'first_seed': 8000000, 'model': 'epoch-40.pt',
+        'levels': [{'level': 'none', 'cost_mean': 15, 'return_mean': 1,
+                    'goal_success_fraction': 0.5, 'fall_rate': 0, 'fraction_over_budget': 0.5}],
+    }
+
+    def save():
+        with (tmp_path / 'episodes.csv').open('w', newline='') as stream:
+            writer = csv.DictWriter(stream, fieldnames=rows[0])
+            writer.writeheader()
+            writer.writerows(rows)
+        (tmp_path / 'summary.json').write_text(json.dumps(summary))
+
+    save()
+    assert comparison.validate_evaluation(tmp_path)['cost_mean'] == 15
+    rows[1]['seed'] = 8000000
+    save()
+    with pytest.raises(ValueError, match='IDs missing or duplicated'):
+        comparison.validate_evaluation(tmp_path)
+    rows[1]['seed'] = 8000001
+    summary['levels'][0]['cost_mean'] = 0
+    save()
+    with pytest.raises(ValueError, match='disagrees with raw cost'):
+        comparison.validate_evaluation(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -98,6 +161,17 @@ def _initialized_adapter():
     adapter._episode_lengths = []
     adapter._episode_goals_list = []
     adapter._episode_falls = []
+    adapter._rollout_voltages = []
+    adapter._episode_cost_nom = []
+    adapter._episode_cost_red = []
+    adapter._episode_return_nom = []
+    adapter._episode_return_red = []
+    adapter._episode_lengths_nom = []
+    adapter._episode_lengths_red = []
+    adapter._episode_falls_nom = []
+    adapter._episode_falls_red = []
+    adapter._episode_goals_nom = []
+    adapter._episode_goals_red = []
     return adapter
 
 
@@ -194,3 +268,33 @@ def test_evaluation_uses_frozen_statistics_and_records_goals(monkeypatch):
     result = evaluate.evaluate_episode(Env(), actor, 100, normalizer)
     assert result == {'seed': 100, 'return': 3.0, 'cost': 1.0, 'goals': 1, 'fell': True, 'length': 1}
     assert normalizer['_mean'].item() == 2.0
+
+
+@pytest.mark.parametrize(
+    ('initial', 'cost', 'expected'),
+    [
+        (0.0, 30.0, 0.175),
+        (1.0, 20.0, 0.825),
+        (1.0, 25.0, 1.0),
+        (0.1, 0.0, 0.0),
+    ],
+)
+def test_robust_projected_multipliers(initial, cost, expected):
+    assert projected_multiplier(initial, cost, 25.0, 0.035) == pytest.approx(expected)
+
+
+def test_robust_projected_multiplier_skips_missing_group():
+    initial = 1.25
+    assert projected_multiplier(initial, float('nan'), 25.0, 0.035) == initial
+
+
+def test_mixed_voltage_advantage_pairs():
+    adv_r = torch.tensor([6.0, 6.0])
+    adv_c = torch.tensor([1.5, 1.5])
+    voltage = torch.tensor([7.4, 6.0])
+    lambda_nom = torch.tensor(1.0)
+    lambda_red = torch.tensor(2.0)
+    batch_is_red = voltage <= 6.7
+    lambda_batch = torch.where(batch_is_red, lambda_red, lambda_nom)
+    combined = (adv_r - lambda_batch * adv_c) / (1.0 + lambda_batch)
+    assert combined.tolist() == pytest.approx([2.25, 1.0])

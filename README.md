@@ -108,6 +108,10 @@ uv run python scripts/evaluate_experiments.py --method b0+cbf --episodes 100
 uv run python scripts/train_primal_dual.py --mode single --env SafetyMicroduckGoal1-v0 --seed 0
 uv run python scripts/train_primal_dual.py --mode single --env SafetyMicroduckGoal1MismatchSevere-v0 --seed 0
 
+# Optional fresh warm start: load linear parameters only, not optimizer, multiplier or progress.
+uv run python scripts/train_primal_dual.py --mode single --seed 0 \
+    --init-checkpoint path/to/linear-policy.npz
+
 # Q3: standard (single lambda) vs. robust (one lambda per motor strength) across 7.4 V and 6.0 V
 uv run python scripts/train_primal_dual.py --mode q3-standard --seed 0
 uv run python scripts/train_primal_dual.py --mode q3-robust --seed 0
@@ -130,6 +134,11 @@ standardization; observation normalization is also enabled.
 # Tune lambda-lr and lambda-init on nominal only; repeat with independent training seeds.
 uv run python scripts/train_ppo_lag.py --seed 0 --total-steps 2000000 \
     --lambda-lr 0.035 --lambda-init 0.0
+
+# For a shorter run matched to the first 40 epochs of a 100-epoch control,
+# retain the control's actor learning-rate decay horizon.
+uv run python scripts/train_ppo_lag.py --seed 0 --total-steps 800000 \
+    --lr-decay-epochs 100
 
 # Evaluate the final checkpoint on fixed seeds, with frozen training observation statistics.
 uv run python scripts/evaluate_ppo_lag.py "<run dir>" --episodes 100 --seed 1000000

@@ -83,17 +83,31 @@ def main() -> None:
             ]
         finally:
             env.close()
+        expected_seeds = set(range(args.seed, args.seed + args.episodes))
+        actual_seeds = {e['seed'] for e in episodes}
+        if actual_seeds != expected_seeds or len(episodes) != args.episodes:
+            raise RuntimeError(
+                f'{level}: evaluation seed validation failed '
+                f'(expected {args.episodes} IDs, got {len(actual_seeds)} distinct)'
+            )
         rows.extend({'level': level, **episode} for episode in episodes)
         stats = {
             'level': level,
             'env_id': LEVELS[level],
             'episodes': len(episodes),
+            'distinct_seeds': len({e['seed'] for e in episodes}),
             'return_mean': mean(e['return'] for e in episodes),
             'cost_mean': mean(e['cost'] for e in episodes),
             'fraction_over_budget': mean(e['cost'] > budget for e in episodes),
             'goals_mean': mean(e['goals'] for e in episodes),
+            'goal_success_fraction': mean(e['goals'] > 0 for e in episodes),
             'fall_rate': mean(e['fell'] for e in episodes),
             'length_mean': mean(e['length'] for e in episodes),
+            'cost_per_1000_steps': (
+                sum(e['cost'] for e in episodes) /
+                sum(e['length'] for e in episodes) * 1000
+                if sum(e['length'] for e in episodes) else float('nan')
+            ),
         }
         summary.append(stats)
         print(f'{level}: return={stats["return_mean"]:.2f} cost={stats["cost_mean"]:.2f} '

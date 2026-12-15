@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import csv
+import dataclasses
 import json
 import os
 from pathlib import Path
@@ -58,6 +59,7 @@ def main() -> None:
     parser.add_argument('--method', choices=('b0', 'b0+cbf', 'm2', 'm2+cbf'), required=True)
     parser.add_argument('--checkpoint', type=Path, default=None, help='required for m2 / m2+cbf')
     parser.add_argument('--episodes', type=int, default=100, help='number of fixed layouts (seeds 0..N-1)')
+    parser.add_argument('--seed-start', type=int, default=0, help='use 8000000 for held-out M2 evaluation')
     parser.add_argument('--levels', nargs='+', default=[name for name, _ in ALL_LEVEL_ENVS])
     parser.add_argument('--workers', type=int, default=min(8, os.cpu_count() or 1))
     parser.add_argument('--k-psi', type=float, default=2.0)
@@ -66,13 +68,15 @@ def main() -> None:
     parser.add_argument('--cbf-alpha', type=float, default=1.0)
     parser.add_argument('--out-dir', type=Path, default=Path('runs/eval'))
     args = parser.parse_args()
+    if args.episodes < 1 or args.workers < 1 or args.seed_start < 0:
+        parser.error('episodes/workers must be positive and seed-start nonnegative')
 
     if args.method in ('m2', 'm2+cbf') and args.checkpoint is None:
         parser.error('--checkpoint is required for m2 / m2+cbf')
 
     env_map = dict(ALL_LEVEL_ENVS)
     selected = [(lvl, env_map[lvl]) for lvl in args.levels]
-    seeds = list(range(args.episodes))
+    seeds = list(range(args.seed_start, args.seed_start + args.episodes))
     workers = max(1, args.workers)
     chunks = [seeds[i::workers] for i in range(workers) if seeds[i::workers]]
 
@@ -101,8 +105,23 @@ def main() -> None:
             for batch in pool.map(_run_batch, tasks):
                 all_results.extend(batch)
             all_results.sort(key=lambda r: r.seed)
+            if [result.seed for result in all_results] != seeds:
+                raise RuntimeError(f'{level_name}: missing, duplicate or unexpected episode IDs')
+            raw_path = args.out_dir / f'{tag}_{level_name}_episodes.csv'
+            raw_rows = [dataclasses.asdict(result) for result in all_results]
+            with raw_path.open('w', newline='') as stream:
+                writer = csv.DictWriter(stream, fieldnames=list(raw_rows[0]))
+                writer.writeheader()
+                writer.writerows(raw_rows)
 
             summary = {'method': args.method, 'level': level_name, 'env_id': env_id, **summarize_results(all_results)}
+            summary.update(
+                goal_success_fraction=sum(result.goals > 0 for result in all_results) / len(all_results),
+                fraction_over_budget=sum(result.episode_cost > 25 for result in all_results) / len(all_results),
+                cost_per_1000_steps=1000 * sum(result.episode_cost for result in all_results)
+                / sum(result.length for result in all_results),
+                seed_start=args.seed_start,
+            )
             summary_rows.append(summary)
             print(
                 f'{args.method:7s} | {level_name:8s} | ret {summary["return_mean"]:6.2f} | '
@@ -120,6 +139,11 @@ def main() -> None:
 
     json_path = args.out_dir / f'{tag}_summary.json'
     json_path.write_text(json.dumps(summary_rows, indent=2))
+    (args.out_dir / 'evaluation_complete.json').write_text(json.dumps({
+        'state': 'completed', 'checkpoint': str(args.checkpoint),
+        'seed_start': args.seed_start, 'episodes_per_level': args.episodes,
+        'levels': args.levels, 'summary': json_path.name,
+    }, indent=2) + '\n')
     print(f'Wrote {csv_path} and {json_path}')
 
 

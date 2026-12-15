@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
+
+import torch
 
 from microduck_safety_gym.omnisafe_ppo_lag import ProjectPPOAgent
 
@@ -16,6 +19,15 @@ def nonnegative_float(value: str) -> float:
     if not math.isfinite(number) or number < 0:
         raise argparse.ArgumentTypeError('must be finite and non-negative')
     return number
+
+
+def set_lr_decay_horizon(agent: ProjectPPOAgent, epochs: int) -> None:
+    scheduler = agent.agent._actor_critic.actor_scheduler  # noqa: SLF001
+    if not isinstance(scheduler, torch.optim.lr_scheduler.LinearLR):
+        raise ValueError('actor must use a linear learning-rate scheduler')
+    if scheduler.last_epoch != 0:
+        raise ValueError('learning-rate horizon must be configured before training')
+    scheduler.total_iters = epochs
 
 
 def main() -> None:
@@ -31,6 +43,9 @@ def main() -> None:
     parser.add_argument('--torch-threads', type=int, default=1)
     parser.add_argument('--device', default='cpu')
     parser.add_argument('--log-dir', default='./runs')
+    parser.add_argument('--method', choices=('single', 'standard', 'robust'), default='single')
+    parser.add_argument('--lr-decay-epochs', type=int, default=None,
+                        help='optional actor LR decay horizon, independent of the run length')
     args = parser.parse_args()
 
     if args.steps_per_epoch < 1000:
@@ -39,6 +54,9 @@ def main() -> None:
         parser.error('--total-steps must be a positive multiple of --steps-per-epoch')
     if args.save_every < 1 or args.torch_threads < 1:
         parser.error('--save-every and --torch-threads must be positive')
+    if args.lr_decay_epochs is not None and args.lr_decay_epochs < args.total_steps // args.steps_per_epoch:
+        parser.error('lr-decay-epochs must be at least the number of training epochs')
+    os.environ['MICRODUCK_BATTERY_MODE'] = args.method
 
     cfg = {
         'seed': args.seed,
@@ -62,6 +80,9 @@ def main() -> None:
         'logger_cfgs': {'log_dir': args.log_dir, 'save_model_freq': args.save_every},
     }
     agent = ProjectPPOAgent('PPOLag', args.env, custom_cfgs=cfg)
+    if args.lr_decay_epochs is not None:
+        set_lr_decay_horizon(agent, args.lr_decay_epochs)
+        print(f'Actor linear learning-rate decay horizon: {args.lr_decay_epochs} epochs', flush=True)
     agent.learn()
     agent.agent.logger.torch_save()
 
