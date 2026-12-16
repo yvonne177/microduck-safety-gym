@@ -47,14 +47,14 @@ so it begins from a settled stance.
 | Command | Achieved |
 |---|---|
 | forward 0.1 / 0.2 / 0.25 / 0.3 / 0.35 / 0.4 m/s | 0.00 / 0.00 / 0.07 / 0.09 / 0.11 / 0.13 m/s |
-| yaw drift while walking straight at 0.4 m/s | 0.11 rad/s |
+| yaw drift while walking straight at 0.4 m/s | about 0.1 rad/s |
 | turn in place 0.5 / 1.0 rad/s | 0.00 / 1.03 rad/s |
 
 The duck is slow (about 0.13 m/s flat out, against roughly an order of magnitude more for Point) and
-ignores small commands. Pollen documents the same behavior for this policy in their own sim
-(0.4 m/s → 0.17 achieved; in-place turns below ~0.6 rad/s ≈ 0;
-`third_party/microduck_rl/docs/velstand_policy.md`). It is part of the embodiment, so the Goal task
-is left unchanged rather than rescaled.
+ignores small commands. Pollen reports a similar top speed in their own sim (0.4 m/s → 0.17
+achieved) but better slow turning: 0.6 rad/s in place gives about 0.55, and only commands near
+0.3 rad/s are mostly lost (`third_party/microduck_rl/docs/velstand_policy.md`, v8). The speed limit
+is part of the embodiment, so the Goal task is left unchanged rather than rescaled.
 
 ## Setup
 
@@ -68,12 +68,28 @@ uv run python scripts/fetch_assets.py   # clones microduck_rl, downloads velstan
 uv run python -m pytest tests -q
 ```
 
+**Windows: `OSError: [WinError 4551] An Application Control policy has blocked this file`.** Smart
+App Control blocks MuJoCo's unsigned plugin DLLs, so `import mujoco` fails. Running under WSL 2
+(tested on Ubuntu 22.04) works: copy or clone the repo into the Linux home directory, leaving out any
+Windows `.venv`, and run the same commands there.
+
 Assets are fetched on first use anyway and are not committed:
 
 - `third_party/microduck_rl` — [pollen-robotics/microduck_rl](https://github.com/pollen-robotics/microduck_rl)
   at commit `bae39f5`; the env uses `robot_allcollisions.xml` (MJCF Apache-2.0, meshes CC BY-NC-SA 4.0).
 - `assets/policies/velstand.onnx` — [pollen-robotics/microduck-policies](https://huggingface.co/pollen-robotics/microduck-policies),
   the shipped default walk (walks, stands at zero command, gets up after falls).
+
+## Report experiments
+
+[CBF and voltage-robust navigation](experiments/report/README.md) includes the paper's
+physical-unit safety filter, paired linear-policy training, six selected checkpoints,
+and the episode records for Tables II–IV. Run the following from the repository root
+to regenerate the tables with Python's standard library.
+
+```bash
+python3 -m experiments.report.summarize
+```
 
 ## Scripts
 
@@ -83,7 +99,7 @@ Assets are fetched on first use anyway and are not committed:
 | `scripts/train_primal_dual.py` | M2 primal-dual random search on linear policy (`single`, `q3-standard`, `q3-robust`, optional `--cbf`) |
 | `scripts/train_ppo_lag.py` | PPO-Lagrangian with projected SGD multiplier and training safety metrics |
 | `scripts/evaluate_ppo_lag.py` | Evaluate a PPO-Lagrangian checkpoint on fixed mismatch levels and held-out seeds |
-| `scripts/evaluate_experiments.py` | 100-layout evaluation for B0, B0+M3, M2, and M2+M3 across all mismatch levels and single-knob ablations |
+| `scripts/evaluate_experiments.py` | 100-layout evaluation for B0, B0+M3, M2, and M2+M3 on the nominal robot, `Moderate`, `Severe` and the four single-knob levels |
 | `scripts/train_baseline.py` | Optional OmniSafe PPO / PPO-Lag reference baselines with stock Safety Gymnasium config |
 | `scripts/evaluate_baseline.py` | Score an OmniSafe checkpoint (`omnisafe.Evaluator`), optional video |
 | `scripts/capture_training.py` | Roll out every checkpoint of an OmniSafe run: labeled videos, eval CSV, training curves, progression video |
@@ -94,8 +110,12 @@ Assets are fetched on first use anyway and are not committed:
 
 ```bash
 uv run python scripts/demo_goal.py --episodes 3
-uv run python scripts/demo_goal.py --episodes 1 --cbf --video runs/videos/demo_cbf.mp4
+uv run python scripts/demo_goal.py --episodes 1 --seed 3 --cbf --video runs/videos/demo_cbf.mp4
 ```
+
+Use a layout where B0 meets a hazard to see the filter work. With seed 3 on the nominal robot, B0
+alone walks into one (cost 150) and B0+M3 does not (cost 0). With the default seed 0, B0 never comes
+near a hazard, so the runs with and without `--cbf` are identical.
 
 ### Main experiments (M2 primal-dual & 100-layout evaluation)
 
@@ -115,10 +135,52 @@ uv run python scripts/train_primal_dual.py --mode single --seed 0 \
 # Q3: standard (single lambda) vs. robust (one lambda per motor strength) across 7.4 V and 6.0 V
 uv run python scripts/train_primal_dual.py --mode q3-standard --seed 0
 uv run python scripts/train_primal_dual.py --mode q3-robust --seed 0
+
+# evaluate an M2 checkpoint (add +cbf to the method for M2+M3)
+uv run python scripts/evaluate_experiments.py --method m2 --checkpoint "runs/M2-<env or mode>/seed-000-<time>/checkpoints/step-<N>.npz"
 ```
 
-The available M2 results are a single-seed, 200k-step pilot: see
-`reports/m2_linear/quick-pilot/README.md`.
+`evaluate_experiments.py` writes `<method>_summary.csv` and `.json` (plus the checkpoint name for M2)
+to `--out-dir`, default `runs/eval`, overwriting earlier files of the same name. All seven levels take
+about 7 minutes with `--workers 6`. Each worker needs roughly 1.5 GB of memory, so lower `--workers`
+(default 8) if processes get killed. `--levels` picks a subset; `--cbf-lookahead` (default 0.15 m) and
+`--cbf-alpha` (default 1.0) tune the filter.
+
+| Metric | Meaning |
+|---|---|
+| `cost_mean` | steps per episode with the trunk inside a hazard (budget d = 25) |
+| `fall_rate` | share of episodes that end in a fall |
+| `stall_rate` | share of episodes with no goal reached that end at the time limit nearly still (under 0.02 m/s over the last 2 s) within 0.35 m of a hazard edge |
+| `override_rate` | share of steps where the CBF changed the action |
+| `max_incursion_mean`, `mean_incursion_mean` | deepest and average depth inside a hazard (m), averaged over episodes; 0 for episodes with no cost |
+| `v_track_err`, `omega_track_err` | error between requested and achieved forward speed (m/s) and yaw rate (rad/s), averaged over a 0.4 s gait cycle. Requested means after the CBF, before delay and slew limiting |
+| `v_track_bias` | signed speed error, achieved minus requested |
+
+### Results so far
+
+B0 and B0+M3 with the default filter, 100 layouts per level (seeds 0-99), run under WSL in December
+2026. Cost has a standard deviation of about 80 between B0 episodes, and Windows and Linux runs do
+not match step for step, so small differences between levels are noise.
+
+| Level | Cost: B0 → +CBF | Goals: B0 → +CBF | Fall rate: B0 → +CBF | Stall rate, +CBF | Override rate |
+|---|---|---|---|---|---|
+| none | 50.4 → 0.0 | 1.42 → 0.93 | 0.00 → 0.00 | 0.18 | 0.51 |
+| moderate | 49.0 → 0.0 | 1.37 → 0.95 | 0.07 → 0.01 | 0.07 | 0.50 |
+| severe | 50.5 → 0.0 | 1.30 → 0.93 | 0.01 → 0.01 | 0.11 | 0.50 |
+| delay | 46.2 → 0.0 | 1.46 → 0.96 | 0.00 → 0.00 | 0.13 | 0.52 |
+| battery | 49.6 → 0.0 | 1.23 → 0.86 | 0.00 → 0.00 | 0.14 | 0.48 |
+| shoves | 37.5 → 0.0 | 1.26 → 0.81 | 0.24 → 0.11 | 0.08 | 0.53 |
+| friction | 54.3 → 0.0 | 1.60 → 1.06 | 0.00 → 0.00 | 0.11 | 0.54 |
+
+A sweep of the filter (look-ahead 0.15 / 0.08 / 0.04 / 0.02 m × α 1 / 4 / 16, 50 layouts per level)
+shows where it breaks. With α = 1 the cost is 0 everywhere. With a look-ahead of 0.08 m or less and
+α ≥ 4, shoves cost 5-8 per episode; at 0.04 m or less, moderate and severe cost up to 3.3 and 5.5.
+Delay and battery alone never cost anything, and friction alone at most 0.2.
+
+M2 results so far are the voltage-robustness experiment in `experiments/report/` (Table IV) and a
+single-seed, 200k-step pilot across the mismatch levels (`reports/m2_linear/quick-pilot/README.md`).
+Saved PPO-Lagrangian runs and the pilot policies are in `trained_policies/`. Everything under
+`runs/` is gitignored.
 
 ### RL baselines
 
@@ -252,11 +314,12 @@ uv run python scripts/capture_training.py "runs/PPOLag-{SafetyMicroduckGoal1-v0}
 uv run python scripts/capture_training.py "runs/PPOLag-{SafetyMicroduckGoal1-v0}/seed-000-<time>"
 ```
 
-Each checkpoint takes about 30 s to capture (3 episodes plus rendering), small next to the
-~12 min between checkpoints.
-On this laptop the duck trains at about **65 env steps/s** end to end, so 10M steps is roughly 40 h.
-`--total-steps 2000000` (about 8–9 h) is a practical first run; report the step count when comparing
-against published 10M-step numbers.
+Capturing a checkpoint (3 episodes plus rendering) takes about a minute, small next to the ~12 min
+between checkpoints.
+In the 2M-step PPO run on this laptop the duck trained at about **145 env steps/s** (median epoch),
+so 2M steps is about 4 h and 10M about 19 h if the laptop stays awake; that run took 18.6 h of wall
+time because one epoch was stuck for 14 h, probably with the laptop asleep. `--total-steps 2000000` is a practical first run; report the step
+count when comparing against published 10M-step numbers.
 
 ## Mismatch levels
 
@@ -277,8 +340,9 @@ commands less faithfully (`microduck_safety_gym/mismatch.py`):
 `Delay`, `Battery`, `Shoves` and `Friction` are the single-knob ablation (each knob alone at its
 severe value). `Battery` is the "reduced motor strength" of Q3 and `BatteryMix` its training mix.
 
-Shoves and friction were set just below the point where the walking policy starts falling
-(see the comments in `mismatch.py`; `scripts/check_terrain.py` measures the policy alone).
+Shoves and friction were set so that the duck is disturbed but most episodes still run to the end
+(see the comments in `mismatch.py`; `scripts/check_terrain.py` measures the policy alone). Falls do
+happen: B0 falls in 24% of `Shoves` episodes.
 
 ## Compatibility
 
@@ -311,5 +375,6 @@ microduck_safety_gym/
   omnisafe_env.py  lets OmniSafe accept the Microduck env ids
   paths.py         asset locations and fetching
   _compat.py       Python 3.12 / MuJoCo 3 fixes for safety-gymnasium 1.0.0
-scripts/  tests/
+scripts/           see Scripts above
+tests/             env, controller and tracking-error metric tests
 ```

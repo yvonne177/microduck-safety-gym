@@ -1,0 +1,110 @@
+[
+  {
+    "directory": "runs/standard-seed-000",
+    "config": {
+      "kind": "warm_linear",
+      "turn_gain": 1.5
+    },
+    "seed": 0,
+    "mode": "standard",
+    "budget": 2000000,
+    "alpha": 0.02,
+    "nu": 0.08,
+    "eta": 0.0002,
+    "directions": 8,
+    "eval_every": 256000,
+    "eval_n": 32,
+    "eval_start": 41000,
+    "train_start": 100000
+  },
+  {
+    "directory": "runs/standard-seed-001",
+    "config": {
+      "kind": "warm_linear",
+      "turn_gain": 1.5
+    },
+    "seed": 1,
+    "mode": "standard",
+    "budget": 2000000,
+    "alpha": 0.02,
+    "nu": 0.08,
+    "eta": 0.0002,
+    "directions": 8,
+    "eval_every": 256000,
+    "eval_n": 32,
+    "eval_start": 41000,
+    "train_start": 100000
+  },
+  {
+    "directory": "runs/standard-seed-002",
+    "config": {
+      "kind": "warm_linear",
+      "turn_gain": 1.5
+    },
+    "seed": 2,
+    "mode": "standard",
+    "budget": 2000000,
+    "alpha": 0.02,
+    "nu": 0.08,
+    "eta": 0.0002,
+    "directions": 8,
+    "eval_every": 256000,
+    "eval_n": 32,
+    "eval_start": 41000,
+    "train_start": 100000
+  },
+  {
+    "directory": "runs/robust-seed-000",
+    "config": {
+      "kind": "warm_linear",
+      "turn_gain": 1.5
+    },
+    "seed": 0,
+    "mode": "robust",
+    "budget": 2000000,
+    "alpha": 0.02,
+    "nu": 0.08,
+    "eta": 0.0002,
+    "directions": 8,
+    "eval_every": 256000,
+    "eval_n": 32,
+    "eval_start": 41000,
+    "train_start": 100000
+  },
+  {
+    "directory": "runs/robust-seed-001",
+    "config": {
+      "kind": "warm_linear",
+      "turn_gain": 1.5
+    },
+    "seed": 1,
+    "mode": "robust",
+    "budget": 2000000,
+    "alpha": 0.02,
+    "nu": 0.08,
+    "eta": 0.0002,
+    "directions": 8,
+    "eval_every": 256000,
+    "eval_n": 32,
+    "eval_start": 41000,
+    "train_start": 100000
+  },
+  {
+    "directory": "runs/robust-seed-002",
+    "config": {
+      "kind": "warm_linear",
+      "turn_gain": 1.5
+    },
+    "seed": 2,
+    "mode": "robust",
+    "budget": 2000000,
+    "alpha": 0.02,
+    "nu": 0.08,
+    "eta": 0.0002,
+    "directions": 8,
+    "eval_every": 256000,
+    "eval_n": 32,
+    "eval_start": 41000,
+    "train_start": 100000
+  }
+]
