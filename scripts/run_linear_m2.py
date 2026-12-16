@@ -8,7 +8,6 @@ import fcntl
 import hashlib
 import json
 import os
-import signal
 import subprocess
 import sys
 import time
@@ -125,7 +124,6 @@ def new_jobs(total_steps: int = 2_000_000, core_only: bool = False) -> list[dict
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--paused-ppo-supervisor', type=int)
     parser.add_argument('--total-steps', type=int, default=2_000_000)
     parser.add_argument('--core-only', action='store_true',
                         help='nominal/severe M2 and controls; defer Q3 and battery-only evaluation')
@@ -138,21 +136,15 @@ def main() -> int:
     REPORT.mkdir(parents=True, exist_ok=True)
     with (OUT / 'supervisor.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return supervise(args.paused_ppo_supervisor, args.total_steps, args.core_only, args.resume_plan)
+        return supervise(args.total_steps, args.core_only, args.resume_plan)
 
 
 def supervise(
-    paused_ppo: int | None, total_steps: int = 2_000_000,
-    core_only: bool = False, resume_plan: Path | None = None,
+    total_steps: int = 2_000_000, core_only: bool = False,
+    resume_plan: Path | None = None,
 ) -> int:
     if (OUT / 'queue.json').exists():
         raise ValueError('Existing linear batch found; inspect it rather than duplicating runs')
-    paused_identity = process_identity(paused_ppo) if paused_ppo else None
-    if paused_ppo:
-        command = Path(f'/proc/{paused_ppo}/cmdline').read_bytes().split(b'\0')
-        if (paused_identity is None or paused_identity[0] != 'T'
-                or b'scripts/overnight_evaluate.py' not in command):
-            raise ValueError('PPO evaluator supervisor is not the expected stopped process')
     jobs = new_jobs(total_steps, core_only)
     if resume_plan is not None:
         plan = json.loads(resume_plan.read_text())
@@ -263,14 +255,10 @@ def supervise(
         terminal = all(job['state'] in ('completed', 'failed') for job in jobs)
         state = ('completed' if all(job['state'] == 'completed' for job in jobs)
                  else 'completed_with_failures') if terminal else 'running'
-        if terminal and paused_ppo and paused_identity == process_identity(paused_ppo):
-            os.kill(paused_ppo, signal.SIGCONT)
-            paused_identity = None
         payload = {
             'updated_at': stamp(), 'state': state, 'supervisor_pid': os.getpid(),
             'method': '122-parameter clipped linear policy; paired ARS primal-dual',
-            'source': source, 'paused_ppo_supervisor': paused_ppo,
-            'ppo_evaluation_paused': paused_identity is not None,
+            'source': source,
             'report_error': report_error, 'jobs': jobs,
             'target_steps_per_run': total_steps, 'core_only': core_only,
             'q3_deferred': core_only, 'resume_plan': str(resume_plan) if resume_plan else None,

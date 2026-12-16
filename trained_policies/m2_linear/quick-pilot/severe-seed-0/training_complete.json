@@ -1,0 +1,9 @@
+{
+  "state": "completed",
+  "actual_steps": 222819,
+  "target_steps": 200000,
+  "iterations": 7,
+  "checkpoint": "checkpoints/step-222819.npz",
+  "elapsed_seconds": 586.0831706299996,
+  "note": "The final paired batch is completed; actual steps can exceed the target."
+}

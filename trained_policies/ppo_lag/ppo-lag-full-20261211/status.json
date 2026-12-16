@@ -1,0 +1,20 @@
+{
+  "state": "running",
+  "pid": 46312,
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "steps_per_run": 2000000,
+  "episodes_per_level": 100,
+  "levels": [
+    "none",
+    "moderate",
+    "severe"
+  ],
+  "evaluation_seed": 1000000,
+  "started_utc": "2026-12-11T23:06:53Z",
+  "stage": "training",
+  "seed": 0
+}

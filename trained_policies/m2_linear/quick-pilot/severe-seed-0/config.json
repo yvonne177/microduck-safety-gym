@@ -1,0 +1,23 @@
+{
+  "mode": "single",
+  "env": "SafetyMicroduckGoal1MismatchSevere-v0",
+  "seed": 0,
+  "total_steps": 200000,
+  "num_directions": 16,
+  "alpha": 0.02,
+  "nu": 0.03,
+  "eta": 0.05,
+  "lambda_init": 0.0,
+  "cost_limit": 25.0,
+  "workers": 1,
+  "cbf": false,
+  "cbf_lookahead": 0.15,
+  "cbf_alpha": 1.0,
+  "cbf_penalty": 0.0,
+  "eval_every": 100000,
+  "eval_episodes": 0,
+  "log_dir": "runs",
+  "run_dir": "runs/m2_linear/quick-pilot/severe-seed-0",
+  "resume_from": null,
+  "init_checkpoint": null
+}

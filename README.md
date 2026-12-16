@@ -117,6 +117,9 @@ uv run python scripts/train_primal_dual.py --mode q3-standard --seed 0
 uv run python scripts/train_primal_dual.py --mode q3-robust --seed 0
 ```
 
+The available M2 results are a single-seed, 200k-step pilot: see
+`reports/m2_linear/quick-pilot/README.md`.
+
 ### RL baselines
 
 #### PPO-Lagrangian primal-dual training
@@ -178,7 +181,9 @@ uv run --frozen python scripts/train_ppo_lag.py --env SafetyMicroduckGoal1Mismat
     --lambda-lr 0.035 --lambda-init 0 --save-every 5 --torch-threads 1 --log-dir runs/severe-pc
 ```
 
-Git excludes `runs/`. For evaluation, copy the run directory containing `config.json`,
+Git excludes `runs/`. The saved PPO-Lagrangian runs and the linear M2 pilot policies are
+committed under `trained_policies/` (see its README for which runs are complete). For
+evaluation elsewhere, copy the run directory containing `config.json`,
 `progress.csv` and `torch_save/`. Checkpoints contain the actor and observation
 normalizer. Exact training continuation also needs the critics, optimizer and dual
 state, learning-rate schedule and random generator states. The current trainer starts

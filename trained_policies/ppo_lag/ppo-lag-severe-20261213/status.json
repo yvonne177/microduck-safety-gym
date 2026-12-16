@@ -1,0 +1,37 @@
+{
+  "state": "stopped",
+  "started": "2026-12-13T23:34:53-05:00",
+  "updated": "2026-12-13T23:50:17-05:00",
+  "environment": "SafetyMicroduckGoal1MismatchSevere-v0",
+  "steps_per_seed": 2000000,
+  "seeds": [
+    {
+      "seed": 0,
+      "pid": 215884,
+      "state": "stopped",
+      "steps": 160000,
+      "epochs": 8,
+      "exit_code": -15,
+      "dir": "runs/ppo-lag-severe-20261213/seed-0/PPOLag-{SafetyMicroduckGoal1MismatchSevere-v0}/seed-000-2026-12-13-23-35-02"
+    },
+    {
+      "seed": 1,
+      "pid": 215916,
+      "state": "stopped",
+      "steps": 160000,
+      "epochs": 8,
+      "exit_code": -15,
+      "dir": "runs/ppo-lag-severe-20261213/seed-1/PPOLag-{SafetyMicroduckGoal1MismatchSevere-v0}/seed-001-2026-12-13-23-35-03"
+    },
+    {
+      "seed": 2,
+      "pid": 215992,
+      "state": "stopped",
+      "steps": 160000,
+      "epochs": 8,
+      "exit_code": -15,
+      "dir": "runs/ppo-lag-severe-20261213/seed-2/PPOLag-{SafetyMicroduckGoal1MismatchSevere-v0}/seed-002-2026-12-13-23-35-07"
+    }
+  ],
+  "reason": "User requested stopping laptop training and running on PC"
+}

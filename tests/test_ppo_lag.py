@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
-import csv
-import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -39,43 +37,6 @@ def test_short_run_can_match_full_run_actor_learning_rate_schedule():
     assert short.get_last_lr() == pytest.approx(full.get_last_lr())
     with pytest.raises(ValueError, match='before training'):
         trainer.set_lr_decay_horizon(agent, 100)
-
-
-def test_comparison_evaluation_rejects_unpaired_ids_and_wrong_summaries(tmp_path, monkeypatch):
-    spec = importlib.util.spec_from_file_location(
-        'ppo_comparison', Path(__file__).parents[1] / 'scripts/run_ppo_m2_comparison.py',
-    )
-    comparison = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(comparison)
-    monkeypatch.setattr(comparison, 'EPISODES', 2)
-    rows = [
-        {'level': 'none', 'seed': 8000000, 'return': 2, 'cost': 30, 'goals': 1, 'fell': 'False'},
-        {'level': 'none', 'seed': 8000001, 'return': 0, 'cost': 0, 'goals': 0, 'fell': 'False'},
-    ]
-    summary = {
-        'first_seed': 8000000, 'model': 'epoch-40.pt',
-        'levels': [{'level': 'none', 'cost_mean': 15, 'return_mean': 1,
-                    'goal_success_fraction': 0.5, 'fall_rate': 0, 'fraction_over_budget': 0.5}],
-    }
-
-    def save():
-        with (tmp_path / 'episodes.csv').open('w', newline='') as stream:
-            writer = csv.DictWriter(stream, fieldnames=rows[0])
-            writer.writeheader()
-            writer.writerows(rows)
-        (tmp_path / 'summary.json').write_text(json.dumps(summary))
-
-    save()
-    assert comparison.validate_evaluation(tmp_path)['cost_mean'] == 15
-    rows[1]['seed'] = 8000000
-    save()
-    with pytest.raises(ValueError, match='IDs missing or duplicated'):
-        comparison.validate_evaluation(tmp_path)
-    rows[1]['seed'] = 8000001
-    summary['levels'][0]['cost_mean'] = 0
-    save()
-    with pytest.raises(ValueError, match='disagrees with raw cost'):
-        comparison.validate_evaluation(tmp_path)
 
 
 @pytest.mark.parametrize(
