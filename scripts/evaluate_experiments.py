@@ -82,7 +82,10 @@ def main() -> None:
         tag += f'_{args.checkpoint.stem}'
     summary_rows: list[dict] = []
 
-    with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pool:
+    # Closed envs linger in reference cycles, so a reused worker grows by about 0.3 GB per env it
+    # builds (one per level) and the pool runs out of memory partway through all levels. One
+    # batch per worker process keeps it flat.
+    with concurrent.futures.ProcessPoolExecutor(max_workers=workers, max_tasks_per_child=1) as pool:
         for level_name, env_id in selected:
             tasks = [
                 (

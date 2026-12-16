@@ -1,0 +1,8 @@
+level,M1_return,M3_return,M1_goals,M3_goals,M1_falls_pct,M3_falls_pct
+Nominal,3.26,1.91,1.42,0.85,0,0
+Moderate,3.11,1.96,1.37,0.85,7,2
+Severe,2.98,1.79,1.30,0.79,1,2
+Delay,3.32,1.91,1.46,0.85,0,0
+Battery,2.92,1.83,1.23,0.81,0,0
+Shoves,2.93,1.76,1.26,0.76,24,13
+Friction,3.62,2.03,1.60,0.91,0,0

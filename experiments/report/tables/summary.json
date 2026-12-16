@@ -1,0 +1,31 @@
+{
+  "cbf": {
+    "episodes": 1400,
+    "goals_M1": 964,
+    "goals_M3": 582,
+    "goal_reduction_pct": 39.6,
+    "M1_entries": 239,
+    "M3_entries": 0,
+    "M3_violations": 23,
+    "M3_intervention_pct": 54.0,
+    "falls_M1": 32,
+    "falls_M3": 17
+  },
+  "m2": {
+    "episodes": 6600,
+    "higher_robust_cost": 10,
+    "higher_robust_goals": 11
+  },
+  "seeds_passing_both": {
+    "standard": {
+      "last_quarter": 1,
+      "validation": 2,
+      "test": 0
+    },
+    "robust": {
+      "last_quarter": 1,
+      "validation": 2,
+      "test": 0
+    }
+  }
+}
